@@ -34,9 +34,35 @@ import_rsl_source <- function(db, chem.check.halt=FALSE, do.reset=FALSE, do.inse
   printCurrentFunction(db)
   source = "RSL"
   source_table = "source_rsl"
+  dir = paste0(toxval.config()$datapath,"rsl/rsl_files/")
+  res = read_rsl_source(dir)
+  #####################################################################
+  cat("Prep and load the data\n")
+  #####################################################################
+  source_prep_and_load(db=db,
+                       source=source,
+                       table=source_table,
+                       res=res,
+                       do.reset=do.reset,
+                       do.insert=do.insert,
+                       chem.check.halt=chem.check.halt,
+                       # Special hashing case for RSL
+                       hashing_cols=toxval.config()$hashing_cols)
+}
+
+#--------------------------------------------------------------------------------------
+#' @title read_rsl_source
+#' @description Read the three RSL input files and apply the RSL-specific
+#'   transformations. Returns the data that import_rsl_source() passes to
+#'   source_prep_and_load(); reads no database.
+#' @param dir Directory holding the RSL input xlsx files (ends with "/").
+#' @return data.frame of RSL records, deduped, with source_version_date set.
+#' @keywords internal
+#' @noRd
+#--------------------------------------------------------------------------------------
+read_rsl_source <- function(dir) {
   # Date provided by the source or the date the data was extracted
   src_version_date = as.Date("2023-11-01")
-  dir = paste0(toxval.config()$datapath,"rsl/rsl_files/")
 
   # Read from three input files
   file0 = paste0(dir, "rsl_thq01_nov_2023.xlsx")
@@ -326,16 +352,5 @@ import_rsl_source <- function(db, chem.check.halt=FALSE, do.reset=FALSE, do.inse
 
   # Add version date. Can be converted to a mutate statement as needed
   res$source_version_date <- src_version_date
-  #####################################################################
-  cat("Prep and load the data\n")
-  #####################################################################
-  source_prep_and_load(db=db,
-                       source=source,
-                       table=source_table,
-                       res=res,
-                       do.reset=do.reset,
-                       do.insert=do.insert,
-                       chem.check.halt=chem.check.halt,
-                       # Special hashing case for RSL
-                       hashing_cols=toxval.config()$hashing_cols)
+  return(res)
 }

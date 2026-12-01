@@ -68,21 +68,7 @@ source_prep_and_load <- function(db,source,table,res,
   #
   desc <- runQuery(paste0("desc ",table),db)
   desc <- desc[generics::is.element(desc[,"Field"],names(res)),]
-  for(i in 1:dim(desc)[1]) {
-    col <- desc[i,"Field"]
-    type <- desc[i,"Type"]
-    if(grepl("varchar|text", type)) {
-      # if(verbose) cat("   enc2utf8:",col,"\n")
-      x <- as.character(res[,col])
-      x[is.na(x)] <- "-"
-      x <- enc2native(x)
-      x <- iconv(x,from="latin1",to="UTF-8")
-      x <- iconv(x,from="LATIN1",to="UTF-8")
-      x <- iconv(x,from="LATIN2",to="UTF-8")
-      x <- iconv(x,from="latin-9",to="UTF-8")
-      res[,col] <- enc2utf8(x)
-    }
-  }
+  res = source_fix_encoding(res, text_cols = desc[grepl("varchar|text", desc[,"Type"]), "Field"])
 
   #####################################################################
   cat("Do the chemical checking\n")
@@ -120,4 +106,29 @@ source_prep_and_load <- function(db,source,table,res,
   toxval_source.hash.and.load(db=db, source=source,table=table,
                               do.reset=do.reset, do.insert=do.insert,
                               res=res, hashing_cols = hashing_cols)
+}
+
+#--------------------------------------------------------------------------------------
+#' @title source_fix_encoding
+#' @description Make sure all text columns are UTF-8 before hashing and loading
+#'   (moved from runInsertTable.R). NA values become "-".
+#' @param res data.frame (not a tibble: columns are read with res[,col])
+#' @param text_cols Names of the varchar/text columns to convert
+#' @return res with text_cols converted
+#' @keywords internal
+#' @noRd
+#--------------------------------------------------------------------------------------
+source_fix_encoding <- function(res, text_cols) {
+  for(col in text_cols) {
+    # if(verbose) cat("   enc2utf8:",col,"\n")
+    x <- as.character(res[,col])
+    x[is.na(x)] <- "-"
+    x <- enc2native(x)
+    x <- iconv(x,from="latin1",to="UTF-8")
+    x <- iconv(x,from="LATIN1",to="UTF-8")
+    x <- iconv(x,from="LATIN2",to="UTF-8")
+    x <- iconv(x,from="latin-9",to="UTF-8")
+    res[,col] <- enc2utf8(x)
+  }
+  return(res)
 }
