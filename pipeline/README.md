@@ -2,7 +2,10 @@
 
 This pilot rebuilds the RSL stage table (`source_rsl`) with
 [targets](https://docs.ropensci.org/targets/) and no MySQL connection. It then
-compares the rebuilt table with the v9.7.0 release by `source_hash`.
+compares the rebuilt table with the v9.7.0 release by `source_hash`. Then it
+resolves RSL's chemicals with [concert](https://github.com/seanthimons/concert),
+which takes the place of the hand DSSTox curation step, and compares the
+DTXSIDs with v9.7.0.
 
 The package's own import path (`import_rsl_source()` →
 `source_prep_and_load()`) behaves as before. Two of its pieces were split out
@@ -37,7 +40,7 @@ targets::tar_read(rsl_parity)$summary
 ```
 
 You need R with `targets`, `arrow`, `digest`, `dplyr`, `tidyr`, `stringr`,
-`stringi`, `readxl` and `magrittr`. The package is not loaded: its database
+`stringi`, `readxl`, `magrittr` and `concert` (0.7.1 or later). The package is not loaded: its database
 Imports (RMySQL and others) are not needed, so `_targets.R` sources only the R
 files the pilot uses.
 
@@ -49,6 +52,20 @@ files the pilot uses.
 | `rsl_parity` | counts, plus unmatched rows paired by name/casrn/type/subtype/units with the hashed fields that differ |
 | `rsl_parity_report` | `release/output/rsl_parity_unmatched.csv` and `_summary.csv` |
 | `rsl_parity_check` | fails unless every hash and `chemical_id` matches |
+| `ref_rsl_chemical` | v9.7.0 `source_chemical` rows for RSL (raw name/CAS, curated `dtxsid`) |
+| `rsl_concert_input` | `release/concert/rsl_input.csv`: one row per `chemical_id`, with the v9.7.0 DTXSID as `source_dtxsid` |
+| `rsl_decisions` | `pipeline/curation/rsl/decisions.R`, the concert decisions file (tracked) |
+| `rsl_concert` | one `concert::curate_iterate()` run; accepted DTXSID and blockers per `chemical_id` |
+| `rsl_chem_agreement` | each chemical classed against v9.7.0, with counts and runtime |
+| `rsl_chem_report` | `release/output/rsl_concert_agreement.csv` and `_summary.csv`; concert's own `pending.csv` is in `release/concert/rsl/` |
+| `rsl_chem_check` | fails if concert accepted a DTXSID that differs from the v9.7.0 one |
+
+The concert targets need network access and a CompTox API key (`ctx_api_key`
+in the environment). Lookups are cached in `release/concert/rsl/cache`.
+`rsl_concert` stops if any lookup failed, because concert would otherwise
+reuse a cache holding the failed lookups; delete that cache folder and rerun.
+Without network access, `targets::tar_make(rsl_parity_check)` still runs the
+hash parity check.
 
 Parser tests: `testthat::test_file("pipeline/tests/test-dump.R")`.
 
@@ -72,4 +89,56 @@ not computed from the source data:
 - `source_id`, `qc_flags`, `qc_notes` and `version` are filled in by the
   database on insert.
 
-A clean run takes about 35 s, most of it reading the dump.
+The parity targets take about 35 s from clean, most of it reading the dump.
+
+## Chemical identity with concert
+
+concert gets each RSL chemical's raw name and CAS, plus the v9.7.0 DTXSID as
+`source_dtxsid` evidence. It checks each seeded DTXSID against its own name and
+CAS lookups. It accepts the DTXSID when the lookups support it, and sends the
+row to review (`pending.csv`) when they do not. It never takes the seed on
+trust.
+
+First run (2026-12-01, concert 0.7.1, ComptoxR 4.0.9):
+
+| 915 RSL chemicals | Count |
+|---|---|
+| Accepted, same DTXSID as v9.7.0 | 845 |
+| Accepted, different DTXSID from v9.7.0 | 0 |
+| Pending review; v9.7.0 has a DTXSID | 58 |
+| Resolved by concert; v9.7.0 has none (JP-8, organic chloramines) | 2 |
+| No DTXSID from either (mixtures and groups) | 10 |
+
+concert took 130 s with an empty cache and 5 s with a warm one. A full clean
+run of the pipeline takes about 3 minutes.
+
+The 58 pending chemicals are curator work. Record decisions as `review_picks`,
+`row_flags` or `multi_analyte_resolutions` in `pipeline/curation/rsl/decisions.R`.
+Most are cases where the name and the CAS number lead to different CompTox
+records.
+
+### Without the seed
+
+A one-off run on the same input without `source_dtxsid` (not a target) shows
+what the seed does:
+
+| | Blind | Seeded |
+|---|---|---|
+| Same DTXSID as v9.7.0 | 852 | 845 |
+| Accepted a different DTXSID | 23 | 0 |
+| Unresolved or pending | 28 | 58 |
+
+Of the 23 blind disagreements:
+
+- 18 have a real CAS number. In all 18, v9.7.0's DTXSID is the one the CAS
+  lookup returns, and concert took the name hit instead.
+- 12 were accepted only because `accept_suggestions = TRUE`.
+- 6 were auto-resolved after concert's cleaning dropped a qualifier that
+  changes the substance. For example, "Chlordane (alpha)", "(gamma)" and
+  "(technical mixture)" all became "Chlordane".
+- 5 are the total petroleum hydrocarbon fractions. v9.7.0 maps all five to one
+  generic TPH record.
+
+Without a seed, `accept_suggestions = TRUE` is not safe for ToxValDB. With the
+seed it caused no wrong accepts.
+
