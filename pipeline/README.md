@@ -7,6 +7,9 @@ resolves RSL's chemicals with [concert](https://github.com/seanthimons/concert),
 which takes the place of the hand DSSTox curation step, and compares the
 DTXSIDs with v9.7.0.
 
+[DESIGN.md](DESIGN.md) covers the planned architecture, the decisions that are
+still open, the next steps, and how to resume this work on another machine.
+
 The package's own import path (`import_rsl_source()` →
 `source_prep_and_load()`) behaves as before. Two of its pieces were split out
 so the pilot can call them: `read_rsl_source()`, the RSL-specific reading and
